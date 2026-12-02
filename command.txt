@@ -1,0 +1,29 @@
+Build a test web application that uses a **Telegram Private Channel** as a cloud file storage backend and **MongoDB** to store file metadata (`file_id`, `message_id`, `file_name`, `mime_type`, `file_size`, `uploaded_at`).
+
+### Core Architecture & Tech Stack
+- **Frontend & Backend:** Full-stack web app (Next.js App Router or Node.js + Express + React/TypeScript) with clean, responsive UI.
+- **Database:** MongoDB (via Mongoose) to index uploaded files and support search, listing, download, and deletion.
+- **Storage Backend:** Telegram Bot API (`sendDocument`, `getFile`, `deleteMessage`) targeting a designated **Telegram Private Channel** (`TELEGRAM_CHANNEL_ID`) using `TELEGRAM_BOT_TOKEN`.
+- **Security:** Never expose `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHANNEL_ID` on the client side. All Telegram API calls must happen on the server/backend.
+
+### Required Features
+1. **File Upload Flow:**
+   - Drag-and-drop and file-picker UI supporting multiple files with upload progress indicator.
+   - Server receives file via `multipart/form-data`, uploads it to `TELEGRAM_CHANNEL_ID` using Telegram Bot API, extracts `file_id` and `message_id` from the Telegram response, and saves metadata in MongoDB.
+2. **File Library / Dashboard:**
+   - Display uploaded files in a clean table or grid showing file name, type, size, upload date, Telegram `message_id`/`file_id` badge, and quick actions (`Preview/Download`, `Copy Link`, `Delete`).
+   - Add search by filename and filter by file type (image, video, document, archive, other).
+3. **File Download / Stream Endpoint:**
+   - Backend endpoint (`/api/files/[id]/download`) looks up the document in MongoDB, calls Telegram `getFile` with `file_id` to resolve a fresh `file_path`, fetches the stream from `https://api.telegram.org/file/bot<TOKEN>/<file_path>`, and streams it to the browser with proper `Content-Type` and `Content-Disposition` headers (do not hardcode temporary Telegram file URLs in the database).
+4. **File Deletion Endpoint:**
+   - Backend endpoint (`/api/files/[id]`) attempts to delete the corresponding message in the Telegram channel (`deleteMessage` using `TELEGRAM_CHANNEL_ID` and `message_id`) and removes the record from MongoDB (handling cases where the message was already manually deleted in Telegram).
+5. **Environment & Setup Docs:**
+   - Include `.env.example` with `MONGODB_URI`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHANNEL_ID`.
+   - Write a clear `README.md` explaining how to create the bot via `@BotFather`, create a private channel, add the bot as an admin with post/delete permissions, get the `-100...` channel ID, and run the project locally.
+
+### Code Quality & Error Handling
+- Use environment variables strictly; no hardcoded secrets or mock data left in production paths.
+- Handle Telegram API errors (file size limits, rate limits/FloodWait, invalid channel permissions, expired `file_path`) cleanly with clear JSON error responses and user-friendly UI alerts.
+- Keep code modular, well-typed, and easy to test locally.
+
+Start by proposing a concise folder structure and implementation plan, then generate the complete working code step by step.
