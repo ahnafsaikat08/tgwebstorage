@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Database, HardDrive, RefreshCw, Send } from "lucide-react";
+import { Cpu, Database, HardDrive, RefreshCw, Send } from "lucide-react";
 import { FileFilters } from "@/components/FileFilters";
 import { FileTable } from "@/components/FileTable";
 import { PreviewModal } from "@/components/PreviewModal";
@@ -12,6 +12,7 @@ import type { ApiErrorResponse, FileCategory, FileItem } from "@/types/file";
 
 export default function DashboardPage() {
   const [files, setFiles] = useState<FileItem[]>([]);
+  const [pyrogramEnabled, setPyrogramEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -21,12 +22,27 @@ export default function DashboardPage() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback(
-    (type: ToastMessage["type"], title: string, description?: string) => {
+    (
+      type: ToastMessage["type"],
+      title: string,
+      description?: string,
+      meta?: { code?: string; retryAfter?: number }
+    ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev, { id, type, title, description }]);
+      setToasts((prev) => [
+        ...prev,
+        {
+          id,
+          type,
+          title,
+          description,
+          code: meta?.code,
+          retryAfter: meta?.retryAfter,
+        },
+      ]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 5000);
+      }, 6000);
     },
     []
   );
@@ -54,6 +70,7 @@ export default function DashboardPage() {
       });
       const data = (await res.json()) as {
         files?: FileItem[];
+        pyrogramEnabled?: boolean;
       } & Partial<ApiErrorResponse>;
 
       if (!res.ok) {
@@ -61,6 +78,7 @@ export default function DashboardPage() {
       }
 
       setFiles(data.files ?? []);
+      setPyrogramEnabled(Boolean(data.pyrogramEnabled));
     } catch (err) {
       pushToast(
         "error",
@@ -79,10 +97,12 @@ export default function DashboardPage() {
   const handleUploaded = useCallback(
     (newFile: FileItem) => {
       setFiles((prev) => [newFile, ...prev]);
+      const engineLabel =
+        newFile.storage_engine === "pyrogram" ? "Pyrogram MTProto" : "Bot API";
       pushToast(
         "success",
         `Uploaded "${newFile.file_name}"`,
-        `Saved to Telegram (msg #${newFile.message_id}) and indexed in MongoDB.`
+        `Saved via ${engineLabel} (msg #${newFile.message_id}) and indexed in MongoDB.`
       );
     },
     [pushToast]
@@ -100,7 +120,13 @@ export default function DashboardPage() {
         } & Partial<ApiErrorResponse>;
 
         if (!res.ok) {
-          throw new Error(data.error || `Delete failed (${res.status}).`);
+          pushToast(
+            "error",
+            `Could not delete "${file.file_name}"`,
+            data.error || `Delete failed (${res.status}).`,
+            { code: data.code, retryAfter: data.retryAfter }
+          );
+          return;
         }
 
         setFiles((prev) => prev.filter((f) => f.id !== file.id));
@@ -163,7 +189,19 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs ${
+              pyrogramEnabled
+                ? "border-violet-500/30 bg-violet-500/10 text-violet-200"
+                : "border-slate-800 bg-slate-950/70 text-slate-300"
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>
+              {pyrogramEnabled ? "Bot API + Pyrogram (2 GB)" : "Bot API (50 MB)"}
+            </span>
+          </div>
           <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
             <Database className="h-3.5 w-3.5 text-emerald-400" />
             <span>{files.length} indexed</span>
@@ -187,8 +225,9 @@ export default function DashboardPage() {
       </header>
 
       <UploadDropzone
+        pyrogramEnabled={pyrogramEnabled}
         onUploaded={handleUploaded}
-        onError={(title, desc) => pushToast("error", title, desc)}
+        onError={(title, desc, meta) => pushToast("error", title, desc, meta)}
       />
 
       <FileFilters

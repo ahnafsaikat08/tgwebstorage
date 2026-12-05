@@ -1,0 +1,286 @@
+import os
+import tempfile
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator, Optional
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from pyrogram import Client
+from pyrogram.errors import (
+    AuthKeyUnregistered,
+    ChannelInvalid,
+    ChannelPrivate,
+    ChatWriteForbidden,
+    FloodWait,
+    MessageDeleteForbidden,
+    MessageIdInvalid,
+    PeerIdInvalid,
+    RPCError,
+    SessionExpired,
+    SessionRevoked,
+    UserDeactivatedBan,
+)
+from pyrogram.types import Message
+
+load_dotenv(".env.local")
+load_dotenv(".env")
+
+MAX_PYROGRAM_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
+CHUNK_READ_SIZE = 1024 * 1024  # 1 MB
+
+
+def _require_env(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if not val:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return val
+
+
+def _parse_int_env(name: str) -> int:
+    raw = _require_env(name)
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"Environment variable {name} must be an integer, got: {raw}") from exc
+
+
+API_ID = _parse_int_env("API_ID")
+API_HASH = _require_env("API_HASH")
+STRING_SESSION = _require_env("STRING_SESSION")
+CHANNEL_ID = _parse_int_env("CHANNEL_ID")
+INTERNAL_API_KEY = _require_env("INTERNAL_API_KEY")
+
+tg_client: Optional[Client] = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global tg_client
+    client = Client(
+        name="tgwebstorage_worker",
+        api_id=API_ID,
+        api_hash=API_HASH,
+        session_string=STRING_SESSION,
+        in_memory=True,
+        no_updates=True,
+    )
+    await client.start()
+    tg_client = client
+    try:
+        yield
+    finally:
+        await client.stop()
+        tg_client = None
+
+
+app = FastAPI(title="TGWebStorage Pyrogram Worker", version="1.0.0", lifespan=lifespan)
+
+
+def verify_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
+    if not x_api_key or x_api_key != INTERNAL_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing x-api-key.")
+
+
+def get_client() -> Client:
+    if tg_client is None or not tg_client.is_connected:
+        raise HTTPException(status_code=503, detail="Pyrogram client is not connected.")
+    return tg_client
+
+
+def map_pyrogram_error(exc: Exception) -> JSONResponse:
+    if isinstance(exc, FloodWait):
+        wait_seconds = int(getattr(exc, "value", 5) or 5)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": f"Telegram rate limit hit (FloodWait). Retry after {wait_seconds}s.",
+                "code": "TELEGRAM_FLOOD_WAIT",
+                "retryAfter": wait_seconds,
+            },
+        )
+    if isinstance(exc, (AuthKeyUnregistered, SessionRevoked, SessionExpired, UserDeactivatedBan)):
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error": "Pyrogram STRING_SESSION is invalid, expired, or revoked. Regenerate it.",
+                "code": "PYROGRAM_INVALID_SESSION",
+            },
+        )
+    if isinstance(exc, (ChatWriteForbidden, ChannelPrivate, ChannelInvalid, PeerIdInvalid)):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "Pyrogram account lacks access or admin permissions in CHANNEL_ID.",
+                "code": "TELEGRAM_CHANNEL_PERMISSION",
+            },
+        )
+    if isinstance(exc, RPCError):
+        return JSONResponse(
+            status_code=502,
+            content={
+                "error": f"Telegram MTProto error: {exc}",
+                "code": "PYROGRAM_RPC_ERROR",
+            },
+        )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": str(exc) or "Internal Pyrogram worker error.",
+            "code": "PYROGRAM_INTERNAL_ERROR",
+        },
+    )
+
+
+def extract_media_meta(message: Message) -> tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
+    for attr in ("document", "video", "audio", "animation", "voice", "video_note", "sticker"):
+        media = getattr(message, attr, None)
+        if media is not None:
+            return (
+                getattr(media, "file_id", None),
+                getattr(media, "mime_type", None),
+                getattr(media, "file_size", None),
+                getattr(media, "file_name", None),
+            )
+    if message.photo:
+        return (
+            message.photo.file_id,
+            "image/jpeg",
+            getattr(message.photo, "file_size", None),
+            "photo.jpg",
+        )
+    return None, None, None, None
+
+
+@app.get("/health")
+async def health():
+    connected = tg_client is not None and bool(tg_client.is_connected)
+    return {"ok": connected, "channel_id": CHANNEL_ID}
+
+
+@app.post("/upload", dependencies=[Depends(verify_api_key)])
+async def upload_file(file: UploadFile = File(...)):
+    client = get_client()
+    file_name = file.filename or "unnamed"
+    mime_type = file.content_type or "application/octet-stream"
+    temp_path: Optional[str] = None
+    total_size = 0
+
+    try:
+        suffix = os.path.splitext(file_name)[1]
+        fd, temp_path = tempfile.mkstemp(prefix="tg_up_", suffix=suffix)
+        with os.fdopen(fd, "wb") as tmp:
+            while True:
+                chunk = await file.read(CHUNK_READ_SIZE)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > MAX_PYROGRAM_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f'File "{file_name}" exceeds the 2 GB Pyrogram MTProto upload limit.',
+                    )
+                tmp.write(chunk)
+
+        if total_size == 0:
+            raise HTTPException(status_code=400, detail="Cannot upload an empty (0 byte) file.")
+
+        sent: Message = await client.send_document(
+            chat_id=CHANNEL_ID,
+            document=temp_path,
+            file_name=file_name,
+            force_document=True,
+        )
+
+        file_id, detected_mime, detected_size, _ = extract_media_meta(sent)
+
+        return {
+            "chat_id": str(CHANNEL_ID),
+            "message_id": sent.id,
+            "file_id": file_id,
+            "file_name": file_name,
+            "mime_type": mime_type if mime_type != "application/octet-stream" else (detected_mime or mime_type),
+            "file_size": detected_size or total_size,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return map_pyrogram_error(exc)
+    finally:
+        await file.close()
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+@app.get("/download/{chat_id}/{message_id}", dependencies=[Depends(verify_api_key)])
+async def download_file(chat_id: str, message_id: int):
+    client = get_client()
+    try:
+        parsed_chat_id = int(chat_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid chat_id.") from exc
+
+    try:
+        message = await client.get_messages(chat_id=parsed_chat_id, message_ids=message_id)
+        if not message or getattr(message, "empty", False) or not message.media:
+            raise HTTPException(status_code=404, detail="Media message not found in Telegram channel.")
+
+        _, mime_type, file_size, _ = extract_media_meta(message)
+
+        async def media_stream() -> AsyncGenerator[bytes, None]:
+            async for chunk in client.stream_media(message):
+                if isinstance(chunk, (bytes, bytearray)):
+                    yield bytes(chunk)
+                else:
+                    yield bytes(chunk)
+
+        headers: dict[str, str] = {}
+        if file_size is not None and file_size > 0:
+            headers["Content-Length"] = str(file_size)
+
+        return StreamingResponse(
+            media_stream(),
+            media_type=mime_type or "application/octet-stream",
+            headers=headers,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return map_pyrogram_error(exc)
+
+
+@app.delete("/messages/{chat_id}/{message_id}", dependencies=[Depends(verify_api_key)])
+async def delete_message(chat_id: str, message_id: int):
+    client = get_client()
+    try:
+        parsed_chat_id = int(chat_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid chat_id.") from exc
+
+    try:
+        deleted_count = await client.delete_messages(
+            chat_id=parsed_chat_id,
+            message_ids=[message_id],
+        )
+        return {
+            "deletedInTelegram": bool(deleted_count),
+            "alreadyMissing": not bool(deleted_count),
+        }
+    except (MessageIdInvalid, MessageDeleteForbidden):
+        return {
+            "deletedInTelegram": False,
+            "alreadyMissing": True,
+        }
+    except Exception as exc:
+        return map_pyrogram_error(exc)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", "8001"))
+    uvicorn.run("main:app", host=host, port=port, reload=False)

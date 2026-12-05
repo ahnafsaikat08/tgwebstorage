@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatFileSize } from "@/lib/file-utils";
-import type { FileCategoryValue, FileItem } from "@/types/file";
+import type { FileCategoryValue, FileItem, StorageEngine } from "@/types/file";
 
 interface FileTableProps {
   files: FileItem[];
@@ -39,6 +39,21 @@ function CategoryIcon({ category }: { category: FileCategoryValue }) {
     default:
       return <FileIcon className="h-4 w-4 text-slate-400" />;
   }
+}
+
+function EngineBadge({ engine }: { engine: StorageEngine }) {
+  if (engine === "pyrogram") {
+    return (
+      <span className="inline-flex w-fit items-center rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-300 ring-1 ring-violet-500/30">
+        Pyrogram
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex w-fit items-center rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+      Bot API
+    </span>
+  );
 }
 
 function formatUploadDate(iso: string): string {
@@ -106,7 +121,7 @@ export function FileTable({
               <th className="px-4 py-3.5">File</th>
               <th className="px-4 py-3.5">Type</th>
               <th className="px-4 py-3.5">Size</th>
-              <th className="px-4 py-3.5">Telegram Refs</th>
+              <th className="px-4 py-3.5">Engine &amp; Refs</th>
               <th className="px-4 py-3.5">Uploaded</th>
               <th className="px-4 py-3.5 text-right">Actions</th>
             </tr>
@@ -118,10 +133,7 @@ export function FileTable({
               const downloadUrl = `/api/files/${file.id}/download?download=1`;
 
               return (
-                <tr
-                  key={file.id}
-                  className="transition hover:bg-slate-800/35"
-                >
+                <tr key={file.id} className="transition hover:bg-slate-800/35">
                   <td className="max-w-xs px-4 py-3.5">
                     <div className="flex items-center gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-800/90 ring-1 ring-slate-700/60">
@@ -155,15 +167,20 @@ export function FileTable({
 
                   <td className="px-4 py-3.5 whitespace-nowrap">
                     <div className="flex flex-col gap-1">
-                      <span className="inline-flex w-fit items-center rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] text-sky-300 ring-1 ring-sky-500/20">
-                        msg #{file.message_id}
-                      </span>
-                      <span
-                        className="inline-flex w-fit items-center rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] text-slate-400"
-                        title={file.file_id}
-                      >
-                        {truncateFileId(file.file_id)}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <EngineBadge engine={file.storage_engine} />
+                        <span className="inline-flex items-center rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+                          msg #{file.message_id}
+                        </span>
+                      </div>
+                      {file.file_id && (
+                        <span
+                          className="inline-flex w-fit items-center rounded bg-slate-800/60 px-1.5 py-0.5 font-mono text-[11px] text-slate-400"
+                          title={file.file_id}
+                        >
+                          {truncateFileId(file.file_id)}
+                        </span>
+                      )}
                     </div>
                   </td>
 

@@ -1,12 +1,14 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Info, X } from "lucide-react";
 
 export interface ToastMessage {
   id: string;
   type: "success" | "error" | "info";
   title: string;
   description?: string;
+  code?: string;
+  retryAfter?: number;
 }
 
 interface ToastAlertProps {
@@ -45,10 +47,23 @@ export function ToastAlert({ toasts, onDismiss }: ToastAlertProps) {
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium leading-snug">{toast.title}</p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium leading-snug">{toast.title}</p>
+                {toast.code && (
+                  <span className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[10px] opacity-80">
+                    {toast.code}
+                  </span>
+                )}
+              </div>
               {toast.description && (
                 <p className="mt-1 text-xs leading-relaxed opacity-85">
                   {toast.description}
+                </p>
+              )}
+              {typeof toast.retryAfter === "number" && toast.retryAfter > 0 && (
+                <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+                  <Clock className="h-3 w-3" />
+                  FloodWait: wait {toast.retryAfter}s before retrying
                 </p>
               )}
             </div>

@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
+import { getServerEnv } from "@/lib/env";
 import { MAX_TELEGRAM_DOWNLOAD_BYTES } from "@/lib/file-utils";
 import { connectToDatabase } from "@/lib/mongodb";
+import { getPyrogramFileStream } from "@/lib/pyrogram";
 import { getTelegramFileStream, TelegramApiError } from "@/lib/telegram";
 import { FileRecord } from "@/models/FileRecord";
 
@@ -46,20 +48,49 @@ export async function GET(
       );
     }
 
-    if (record.file_size > MAX_TELEGRAM_DOWNLOAD_BYTES) {
-      return NextResponse.json(
-        {
-          error:
-            "File exceeds Telegram Bot API 20 MB download limit for getFile.",
-          code: "TELEGRAM_FILE_TOO_LARGE_TO_DOWNLOAD",
-        },
-        { status: 413 }
-      );
-    }
+    let body: ReadableStream<Uint8Array>;
+    let contentLength: string | null = null;
+    let contentType: string | null = null;
 
-    const { body, contentLength, contentType } = await getTelegramFileStream(
-      record.file_id
-    );
+    if (record.storage_engine === "pyrogram") {
+      const chatId =
+        record.chat_id ||
+        process.env.CHANNEL_ID ||
+        getServerEnv().TELEGRAM_CHANNEL_ID;
+      const streamResult = await getPyrogramFileStream(
+        chatId,
+        record.message_id
+      );
+      body = streamResult.body;
+      contentLength = streamResult.contentLength;
+      contentType = streamResult.contentType;
+    } else {
+      if (record.file_size > MAX_TELEGRAM_DOWNLOAD_BYTES) {
+        return NextResponse.json(
+          {
+            error:
+              "File exceeds Telegram Bot API 20 MB download limit for getFile.",
+            code: "TELEGRAM_FILE_TOO_LARGE_TO_DOWNLOAD",
+          },
+          { status: 413 }
+        );
+      }
+
+      if (!record.file_id) {
+        return NextResponse.json(
+          {
+            error: "Missing Telegram file_id on Bot API record.",
+            code: "MISSING_FILE_ID",
+          },
+          { status: 500 }
+        );
+      }
+
+      const streamResult = await getTelegramFileStream(record.file_id);
+      body = streamResult.body;
+      contentLength = streamResult.contentLength;
+      contentType = streamResult.contentType;
+    }
 
     const isDownload =
       new URL(request.url).searchParams.get("download") === "1";

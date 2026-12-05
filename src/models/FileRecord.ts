@@ -2,9 +2,21 @@ import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 
 const fileRecordSchema = new Schema(
   {
+    storage_engine: {
+      type: String,
+      enum: ["bot_api", "pyrogram"],
+      default: "bot_api",
+      required: true,
+      index: true,
+    },
+    chat_id: {
+      type: String,
+      required: false,
+      trim: true,
+    },
     file_id: {
       type: String,
-      required: true,
+      required: false,
       trim: true,
     },
     message_id: {

@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
+import { getServerEnv } from "@/lib/env";
 import { connectToDatabase } from "@/lib/mongodb";
+import { deletePyrogramMessage } from "@/lib/pyrogram";
 import { deleteChannelMessage, TelegramApiError } from "@/lib/telegram";
 import { FileRecord } from "@/models/FileRecord";
 
@@ -31,7 +33,16 @@ export async function DELETE(
       );
     }
 
-    const tgResult = await deleteChannelMessage(record.message_id);
+    const tgResult =
+      record.storage_engine === "pyrogram"
+        ? await deletePyrogramMessage(
+            record.chat_id ||
+              process.env.CHANNEL_ID ||
+              getServerEnv().TELEGRAM_CHANNEL_ID,
+            record.message_id
+          )
+        : await deleteChannelMessage(record.message_id);
+
     await FileRecord.findByIdAndDelete(id);
 
     return NextResponse.json({

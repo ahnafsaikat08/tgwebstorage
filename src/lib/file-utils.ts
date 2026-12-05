@@ -2,6 +2,8 @@ import type { FileCategoryValue } from "@/types/file";
 
 export const MAX_TELEGRAM_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB Bot API upload limit
 export const MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024; // 20 MB Bot API getFile limit
+export const MAX_PYROGRAM_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB Pyrogram MTProto limit
+export const DEFAULT_PYROGRAM_THRESHOLD_BYTES = MAX_TELEGRAM_DOWNLOAD_BYTES; // 20 MB
 
 const ARCHIVE_EXTENSIONS = new Set([
   "zip",
