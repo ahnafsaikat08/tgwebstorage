@@ -1,11 +1,18 @@
+import base64
+import hashlib
+import hmac
+import json
 import logging
 import os
 import tempfile
+import time
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Optional
+from typing import Any, AsyncGenerator, Optional
+from urllib.parse import quote
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pyrogram import Client
 from pyrogram.errors import (
@@ -49,7 +56,9 @@ def _parse_int_env(name: str) -> int:
     try:
         return int(raw)
     except ValueError as exc:
-        raise RuntimeError(f"Environment variable {name} must be an integer, got: {raw}") from exc
+        raise RuntimeError(
+            f"Environment variable {name} must be an integer, got: {raw}"
+        ) from exc
 
 
 API_ID = _parse_int_env("API_ID")
@@ -57,6 +66,13 @@ API_HASH = _require_env("API_HASH")
 STRING_SESSION = _require_env("STRING_SESSION")
 CHANNEL_ID = _parse_int_env("CHANNEL_ID")
 INTERNAL_API_KEY = _require_env("INTERNAL_API_KEY")
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+ALLOWED_ORIGINS = (
+    ["*"]
+    if raw_origins == "*" or not raw_origins
+    else [o.strip() for o in raw_origins.split(",") if o.strip()]
+)
 
 tg_client: Optional[Client] = None
 
@@ -74,6 +90,7 @@ async def lifespan(_app: FastAPI):
     )
     await client.start()
     tg_client = client
+    logger.info("Pyrogram client started for channel %s", CHANNEL_ID)
     try:
         yield
     finally:
@@ -81,12 +98,93 @@ async def lifespan(_app: FastAPI):
         tg_client = None
 
 
-app = FastAPI(title="TGWebStorage Pyrogram Worker", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="TGWebStorage Pyrogram Worker", version="1.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "Content-Length", "Content-Type"],
+)
+
+
+def _b64url_decode(data: str) -> bytes:
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def verify_signed_token(token: str, expected_action: str) -> dict[str, Any]:
+    parts = token.split(".")
+    if len(parts) != 2:
+        raise HTTPException(status_code=401, detail="Malformed signed token.")
+    payload_b64, sig_b64 = parts
+
+    expected_sig = _b64url_encode(
+        hmac.new(
+            INTERNAL_API_KEY.encode("utf-8"),
+            payload_b64.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+    )
+    if not hmac.compare_digest(sig_b64, expected_sig):
+        raise HTTPException(status_code=401, detail="Invalid token signature.")
+
+    try:
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid token payload.") from exc
+
+    if payload.get("action") != expected_action:
+        raise HTTPException(status_code=403, detail="Token action mismatch.")
+
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)) or exp < time.time():
+        raise HTTPException(status_code=401, detail="Signed token has expired.")
+
+    return payload
 
 
 def verify_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
-    if not x_api_key or x_api_key != INTERNAL_API_KEY:
+    if not x_api_key or not hmac.compare_digest(x_api_key, INTERNAL_API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing x-api-key.")
+
+
+def verify_upload_auth(
+    x_api_key: Optional[str] = Header(default=None),
+    x_upload_token: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
+) -> None:
+    if x_api_key and hmac.compare_digest(x_api_key, INTERNAL_API_KEY):
+        return
+    signed = x_upload_token or token
+    if signed:
+        verify_signed_token(signed, "upload")
+        return
+    raise HTTPException(status_code=401, detail="Missing upload authorization.")
+
+
+def verify_download_auth(
+    chat_id: str,
+    message_id: int,
+    x_api_key: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
+) -> Optional[dict[str, Any]]:
+    if x_api_key and hmac.compare_digest(x_api_key, INTERNAL_API_KEY):
+        return None
+    if token:
+        payload = verify_signed_token(token, "download")
+        if str(payload.get("chat_id")) != str(chat_id) or int(
+            payload.get("message_id", -1)
+        ) != int(message_id):
+            raise HTTPException(status_code=403, detail="Token target mismatch.")
+        return payload
+    raise HTTPException(status_code=401, detail="Missing download authorization.")
 
 
 def get_client() -> Client:
@@ -106,7 +204,9 @@ def map_pyrogram_error(exc: Exception) -> JSONResponse:
                 "retryAfter": wait_seconds,
             },
         )
-    if isinstance(exc, (AuthKeyUnregistered, SessionRevoked, SessionExpired, UserDeactivatedBan)):
+    if isinstance(
+        exc, (AuthKeyUnregistered, SessionRevoked, SessionExpired, UserDeactivatedBan)
+    ):
         return JSONResponse(
             status_code=401,
             content={
@@ -114,7 +214,9 @@ def map_pyrogram_error(exc: Exception) -> JSONResponse:
                 "code": "PYROGRAM_INVALID_SESSION",
             },
         )
-    if isinstance(exc, (ChatWriteForbidden, ChannelPrivate, ChannelInvalid, PeerIdInvalid)):
+    if isinstance(
+        exc, (ChatWriteForbidden, ChannelPrivate, ChannelInvalid, PeerIdInvalid)
+    ):
         return JSONResponse(
             status_code=403,
             content={
@@ -139,8 +241,18 @@ def map_pyrogram_error(exc: Exception) -> JSONResponse:
     )
 
 
-def extract_media_meta(message: Message) -> tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
-    for attr in ("document", "video", "audio", "animation", "voice", "video_note", "sticker"):
+def extract_media_meta(
+    message: Message,
+) -> tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
+    for attr in (
+        "document",
+        "video",
+        "audio",
+        "animation",
+        "voice",
+        "video_note",
+        "sticker",
+    ):
         media = getattr(message, attr, None)
         if media is not None:
             return (
@@ -159,13 +271,23 @@ def extract_media_meta(message: Message) -> tuple[Optional[str], Optional[str], 
     return None, None, None, None
 
 
+def build_content_disposition(file_name: str, is_download: bool) -> str:
+    disposition = "attachment" if is_download else "inline"
+    ascii_name = "".join(
+        "_" if ord(ch) < 32 or ord(ch) > 126 or ch in '"\\' else ch
+        for ch in file_name
+    )
+    utf8_name = quote(file_name, safe="")
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
+
+
 @app.get("/health")
 async def health():
     connected = tg_client is not None and bool(tg_client.is_connected)
     return {"ok": connected, "channel_id": CHANNEL_ID}
 
 
-@app.post("/upload", dependencies=[Depends(verify_api_key)])
+@app.post("/upload", dependencies=[Depends(verify_upload_auth)])
 async def upload_file(file: UploadFile = File(...)):
     client = get_client()
     file_name = file.filename or "unnamed"
@@ -190,7 +312,9 @@ async def upload_file(file: UploadFile = File(...)):
                 tmp.write(chunk)
 
         if total_size == 0:
-            raise HTTPException(status_code=400, detail="Cannot upload an empty (0 byte) file.")
+            raise HTTPException(
+                status_code=400, detail="Cannot upload an empty (0 byte) file."
+            )
 
         sent: Message = await client.send_document(
             chat_id=CHANNEL_ID,
@@ -200,14 +324,21 @@ async def upload_file(file: UploadFile = File(...)):
         )
 
         file_id, detected_mime, detected_size, _ = extract_media_meta(sent)
-        logger.info("Uploaded %s (%s bytes) -> msg #%s", file_name, detected_size or total_size, sent.id)
+        logger.info(
+            "Uploaded %s (%s bytes) -> msg #%s",
+            file_name,
+            detected_size or total_size,
+            sent.id,
+        )
 
         return {
             "chat_id": str(CHANNEL_ID),
             "message_id": sent.id,
             "file_id": file_id,
             "file_name": file_name,
-            "mime_type": mime_type if mime_type != "application/octet-stream" else (detected_mime or mime_type),
+            "mime_type": mime_type
+            if mime_type != "application/octet-stream"
+            else (detected_mime or mime_type),
             "file_size": detected_size or total_size,
         }
     except HTTPException as exc:
@@ -225,8 +356,12 @@ async def upload_file(file: UploadFile = File(...)):
                 pass
 
 
-@app.get("/download/{chat_id}/{message_id}", dependencies=[Depends(verify_api_key)])
-async def download_file(chat_id: str, message_id: int):
+@app.get("/download/{chat_id}/{message_id}")
+async def download_file(
+    chat_id: str,
+    message_id: int,
+    token_payload: Optional[dict[str, Any]] = Depends(verify_download_auth),
+):
     client = get_client()
     try:
         parsed_chat_id = int(chat_id)
@@ -234,31 +369,46 @@ async def download_file(chat_id: str, message_id: int):
         raise HTTPException(status_code=400, detail="Invalid chat_id.") from exc
 
     try:
-        message = await client.get_messages(chat_id=parsed_chat_id, message_ids=message_id)
+        message = await client.get_messages(
+            chat_id=parsed_chat_id, message_ids=message_id
+        )
         if not message or getattr(message, "empty", False) or not message.media:
-            raise HTTPException(status_code=404, detail="Media message not found in Telegram channel.")
+            raise HTTPException(
+                status_code=404, detail="Media message not found in Telegram channel."
+            )
 
-        _, mime_type, file_size, _ = extract_media_meta(message)
+        _, mime_type, file_size, media_name = extract_media_meta(message)
 
         async def media_stream() -> AsyncGenerator[bytes, None]:
             async for chunk in client.stream_media(message):
-                if isinstance(chunk, (bytes, bytearray)):
-                    yield bytes(chunk)
-                else:
-                    yield bytes(chunk)
+                yield bytes(chunk)
 
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {"Cache-Control": "no-store"}
         if file_size is not None and file_size > 0:
             headers["Content-Length"] = str(file_size)
 
+        if token_payload:
+            file_name = str(token_payload.get("file_name") or media_name or "download")
+            is_download = bool(token_payload.get("download", False))
+            headers["Content-Disposition"] = build_content_disposition(
+                file_name, is_download
+            )
+
+        resolved_mime = (
+            (token_payload.get("mime_type") if token_payload else None)
+            or mime_type
+            or "application/octet-stream"
+        )
+
         return StreamingResponse(
             media_stream(),
-            media_type=mime_type or "application/octet-stream",
+            media_type=str(resolved_mime),
             headers=headers,
         )
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Download failed for %s/%s", chat_id, message_id)
         return map_pyrogram_error(exc)
 
 
@@ -285,12 +435,13 @@ async def delete_message(chat_id: str, message_id: int):
             "alreadyMissing": True,
         }
     except Exception as exc:
+        logger.exception("Delete failed for %s/%s", chat_id, message_id)
         return map_pyrogram_error(exc)
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    host = os.getenv("HOST", "127.0.0.1")
+    host = os.getenv("HOST", "0.0.0.0")
     port = int(os.getenv("PORT", "8001"))
     uvicorn.run("main:app", host=host, port=port, reload=False)

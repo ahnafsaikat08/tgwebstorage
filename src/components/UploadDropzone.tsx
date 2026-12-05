@@ -9,7 +9,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  DEFAULT_PYROGRAM_THRESHOLD_BYTES,
   formatFileSize,
   MAX_PYROGRAM_UPLOAD_BYTES,
   MAX_TELEGRAM_UPLOAD_BYTES,
@@ -28,6 +27,7 @@ interface UploadTask {
 
 interface UploadDropzoneProps {
   pyrogramEnabled: boolean;
+  pyrogramThresholdBytes: number;
   onUploaded: (file: FileItem) => void;
   onError: (
     title: string,
@@ -38,6 +38,7 @@ interface UploadDropzoneProps {
 
 export function UploadDropzone({
   pyrogramEnabled,
+  pyrogramThresholdBytes,
   onUploaded,
   onError,
 }: UploadDropzoneProps) {
@@ -55,10 +56,195 @@ export function UploadDropzone({
     );
   };
 
+  const uploadViaNextBotApi = (taskId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file, file.name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/files");
+    xhr.setRequestHeader("x-file-size", String(file.size));
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+      updateTask(taskId, {
+        progress: pct,
+        status: pct === 100 ? "processing" : "uploading",
+      });
+    };
+
+    xhr.onload = () => {
+      let parsed: { file?: FileItem } & Partial<ApiErrorResponse> = {};
+      try {
+        parsed = JSON.parse(xhr.responseText);
+      } catch {
+        // Non-JSON response fallback
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
+        updateTask(taskId, { progress: 100, status: "done" });
+        onUploaded(parsed.file);
+        return;
+      }
+
+      const rawSnippet = (xhr.responseText || "")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160);
+      const errorMsg =
+        parsed.error ||
+        (rawSnippet
+          ? `Upload failed (${xhr.status}): ${rawSnippet}`
+          : `Upload failed with status ${xhr.status}.`);
+      updateTask(taskId, { status: "error", error: errorMsg });
+      onError(`Failed to upload "${file.name}"`, errorMsg, {
+        code: parsed.code,
+        retryAfter: parsed.retryAfter,
+      });
+    };
+
+    xhr.onerror = () => {
+      const errorMsg = "Network error while uploading file.";
+      updateTask(taskId, { status: "error", error: errorMsg });
+      onError(`Failed to upload "${file.name}"`, errorMsg, {
+        code: "NETWORK_ERROR",
+      });
+    };
+
+    xhr.send(formData);
+  };
+
+  const uploadDirectToPyrogram = async (taskId: string, file: File) => {
+    try {
+      const presignRes = await fetch("/api/files/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: file.name, fileSize: file.size }),
+      });
+
+      const presignData = (await presignRes.json()) as {
+        uploadUrl?: string;
+        token?: string;
+      } & Partial<ApiErrorResponse>;
+
+      if (!presignRes.ok || !presignData.uploadUrl || !presignData.token) {
+        const msg =
+          presignData.error ||
+          `Failed to authorize upload (${presignRes.status}).`;
+        updateTask(taskId, { status: "error", error: msg });
+        onError(`Failed to upload "${file.name}"`, msg, {
+          code: presignData.code,
+          retryAfter: presignData.retryAfter,
+        });
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", file, file.name);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", presignData.uploadUrl);
+      xhr.setRequestHeader("x-upload-token", presignData.token);
+
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        const pct = Math.min(
+          100,
+          Math.round((event.loaded / event.total) * 100)
+        );
+        updateTask(taskId, {
+          progress: pct,
+          status: pct === 100 ? "processing" : "uploading",
+        });
+      };
+
+      xhr.onload = async () => {
+        let workerData: {
+          chat_id?: string;
+          message_id?: number;
+          file_id?: string | null;
+          file_name?: string;
+          mime_type?: string;
+          file_size?: number;
+          detail?: string;
+        } & Partial<ApiErrorResponse> = {};
+
+        try {
+          workerData = JSON.parse(xhr.responseText);
+        } catch {
+          // Non-JSON response fallback
+        }
+
+        if (xhr.status < 200 || xhr.status >= 300 || !workerData.message_id) {
+          const rawSnippet = (xhr.responseText || "")
+            .replace(/<[^>]*>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 160);
+          const errorMsg =
+            workerData.error ||
+            workerData.detail ||
+            (rawSnippet
+              ? `Worker upload failed (${xhr.status}): ${rawSnippet}`
+              : `Worker upload failed with status ${xhr.status}.`);
+          updateTask(taskId, { status: "error", error: errorMsg });
+          onError(`Failed to upload "${file.name}"`, errorMsg, {
+            code: workerData.code,
+            retryAfter: workerData.retryAfter,
+          });
+          return;
+        }
+
+        try {
+          const completeRes = await fetch("/api/files/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(workerData),
+          });
+          const completeData = (await completeRes.json()) as {
+            file?: FileItem;
+          } & Partial<ApiErrorResponse>;
+
+          if (!completeRes.ok || !completeData.file) {
+            throw new Error(
+              completeData.error ||
+                `Failed to save metadata (${completeRes.status}).`
+            );
+          }
+
+          updateTask(taskId, { progress: 100, status: "done" });
+          onUploaded(completeData.file);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : "Failed to save file metadata.";
+          updateTask(taskId, { status: "error", error: msg });
+          onError(`Failed to index "${file.name}"`, msg);
+        }
+      };
+
+      xhr.onerror = () => {
+        const errorMsg =
+          "Network/CORS error connecting to Pyrogram worker. Check PYROGRAM_WORKER_URL and ALLOWED_ORIGINS.";
+        updateTask(taskId, { status: "error", error: errorMsg });
+        onError(`Failed to upload "${file.name}"`, errorMsg, {
+          code: "WORKER_NETWORK_ERROR",
+        });
+      };
+
+      xhr.send(formData);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Unexpected upload error.";
+      updateTask(taskId, { status: "error", error: msg });
+      onError(`Failed to upload "${file.name}"`, msg);
+    }
+  };
+
   const uploadSingleFile = (file: File) => {
     const taskId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const engine: StorageEngine =
-      pyrogramEnabled && file.size > DEFAULT_PYROGRAM_THRESHOLD_BYTES
+      pyrogramEnabled && file.size > pyrogramThresholdBytes
         ? "pyrogram"
         : "bot_api";
 
@@ -116,62 +302,11 @@ export function UploadDropzone({
       ...prev,
     ]);
 
-    const formData = new FormData();
-    formData.append("file", file, file.name);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/files");
-    xhr.setRequestHeader("x-file-size", String(file.size));
-
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable) return;
-      const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-      updateTask(taskId, {
-        progress: pct,
-        status: pct === 100 ? "processing" : "uploading",
-      });
-    };
-
-    xhr.onload = () => {
-      let parsed: { file?: FileItem } & Partial<ApiErrorResponse> = {};
-      try {
-        parsed = JSON.parse(xhr.responseText);
-      } catch {
-        // Non-JSON response fallback
-      }
-
-      if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
-        updateTask(taskId, { progress: 100, status: "done" });
-        onUploaded(parsed.file);
-        return;
-      }
-
-      const rawSnippet = (xhr.responseText || "")
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 160);
-      const errorMsg =
-        parsed.error ||
-        (rawSnippet
-          ? `Upload failed (${xhr.status}): ${rawSnippet}`
-          : `Upload failed with status ${xhr.status}.`);
-      updateTask(taskId, { status: "error", error: errorMsg });
-      onError(`Failed to upload "${file.name}"`, errorMsg, {
-        code: parsed.code,
-        retryAfter: parsed.retryAfter,
-      });
-    };
-
-    xhr.onerror = () => {
-      const errorMsg = "Network error while uploading file.";
-      updateTask(taskId, { status: "error", error: errorMsg });
-      onError(`Failed to upload "${file.name}"`, errorMsg, {
-        code: "NETWORK_ERROR",
-      });
-    };
-
-    xhr.send(formData);
+    if (engine === "pyrogram") {
+      void uploadDirectToPyrogram(taskId, file);
+    } else {
+      uploadViaNextBotApi(taskId, file);
+    }
   };
 
   const handleFiles = (fileList: FileList | null) => {
@@ -237,7 +372,7 @@ export function UploadDropzone({
         </p>
         <p className="mt-1.5 text-xs text-slate-400">
           {pyrogramEnabled
-            ? "Multiple files supported • Up to 2 GB via Pyrogram MTProto (>20 MB) & Bot API (≤20 MB)"
+            ? `Multiple files supported • Direct Pyrogram MTProto up to 2 GB (>${formatFileSize(pyrogramThresholdBytes)}) & Bot API (≤${formatFileSize(pyrogramThresholdBytes)})`
             : "Multiple files supported • Max 50 MB upload (20 MB direct stream via Telegram Bot API)"}
         </p>
       </div>

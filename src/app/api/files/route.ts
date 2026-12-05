@@ -111,6 +111,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       files: docs.map(serializeFile),
       pyrogramEnabled: isPyrogramConfigured(),
+      pyrogramThresholdBytes: getPyrogramThresholdBytes(),
     });
   } catch (err) {
     return errorResponse(err);

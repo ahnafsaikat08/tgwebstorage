@@ -7,12 +7,15 @@ import { FileTable } from "@/components/FileTable";
 import { PreviewModal } from "@/components/PreviewModal";
 import { ToastAlert, type ToastMessage } from "@/components/ToastAlert";
 import { UploadDropzone } from "@/components/UploadDropzone";
-import { formatFileSize } from "@/lib/file-utils";
+import { DEFAULT_PYROGRAM_THRESHOLD_BYTES, formatFileSize } from "@/lib/file-utils";
 import type { ApiErrorResponse, FileCategory, FileItem } from "@/types/file";
 
 export default function DashboardPage() {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [pyrogramEnabled, setPyrogramEnabled] = useState(false);
+  const [pyrogramThresholdBytes, setPyrogramThresholdBytes] = useState(
+    DEFAULT_PYROGRAM_THRESHOLD_BYTES
+  );
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -71,6 +74,7 @@ export default function DashboardPage() {
       const data = (await res.json()) as {
         files?: FileItem[];
         pyrogramEnabled?: boolean;
+        pyrogramThresholdBytes?: number;
       } & Partial<ApiErrorResponse>;
 
       if (!res.ok) {
@@ -79,6 +83,9 @@ export default function DashboardPage() {
 
       setFiles(data.files ?? []);
       setPyrogramEnabled(Boolean(data.pyrogramEnabled));
+      if (typeof data.pyrogramThresholdBytes === "number") {
+        setPyrogramThresholdBytes(data.pyrogramThresholdBytes);
+      }
     } catch (err) {
       pushToast(
         "error",
@@ -226,6 +233,7 @@ export default function DashboardPage() {
 
       <UploadDropzone
         pyrogramEnabled={pyrogramEnabled}
+        pyrogramThresholdBytes={pyrogramThresholdBytes}
         onUploaded={handleUploaded}
         onError={(title, desc, meta) => pushToast("error", title, desc, meta)}
       />
