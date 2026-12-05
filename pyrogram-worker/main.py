@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 from contextlib import asynccontextmanager
@@ -25,6 +26,12 @@ from pyrogram.types import Message
 
 load_dotenv(".env.local")
 load_dotenv(".env")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("pyrogram-worker")
 
 MAX_PYROGRAM_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 CHUNK_READ_SIZE = 1024 * 1024  # 1 MB
@@ -193,6 +200,7 @@ async def upload_file(file: UploadFile = File(...)):
         )
 
         file_id, detected_mime, detected_size, _ = extract_media_meta(sent)
+        logger.info("Uploaded %s (%s bytes) -> msg #%s", file_name, detected_size or total_size, sent.id)
 
         return {
             "chat_id": str(CHANNEL_ID),
@@ -202,9 +210,11 @@ async def upload_file(file: UploadFile = File(...)):
             "mime_type": mime_type if mime_type != "application/octet-stream" else (detected_mime or mime_type),
             "file_size": detected_size or total_size,
         }
-    except HTTPException:
+    except HTTPException as exc:
+        logger.warning("Upload HTTPException (%s): %s", exc.status_code, exc.detail)
         raise
     except Exception as exc:
+        logger.exception("Upload failed for %s", file_name)
         return map_pyrogram_error(exc)
     finally:
         await file.close()

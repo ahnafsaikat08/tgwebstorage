@@ -146,8 +146,16 @@ export function UploadDropzone({
         return;
       }
 
+      const rawSnippet = (xhr.responseText || "")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160);
       const errorMsg =
-        parsed.error || `Upload failed with status ${xhr.status}.`;
+        parsed.error ||
+        (rawSnippet
+          ? `Upload failed (${xhr.status}): ${rawSnippet}`
+          : `Upload failed with status ${xhr.status}.`);
       updateTask(taskId, { status: "error", error: errorMsg });
       onError(`Failed to upload "${file.name}"`, errorMsg, {
         code: parsed.code,

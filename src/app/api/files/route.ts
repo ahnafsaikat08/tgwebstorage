@@ -46,6 +46,7 @@ function serializeFile(doc: FileRecordDoc): FileItem {
 }
 
 function errorResponse(err: unknown) {
+  console.error("[/api/files] Error:", err);
   if (err instanceof TelegramApiError) {
     return NextResponse.json(
       {
