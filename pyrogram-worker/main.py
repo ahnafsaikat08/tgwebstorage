@@ -281,6 +281,16 @@ def build_content_disposition(file_name: str, is_download: bool) -> str:
     return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 
+@app.get("/")
+async def root():
+    connected = tg_client is not None and bool(tg_client.is_connected)
+    return {
+        "status": "ok",
+        "service": "tgwebstorage-pyrogram-worker",
+        "pyrogram_connected": connected,
+    }
+
+
 @app.get("/health")
 async def health():
     connected = tg_client is not None and bool(tg_client.is_connected)
