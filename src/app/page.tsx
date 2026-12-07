@@ -7,15 +7,11 @@ import { FileTable } from "@/components/FileTable";
 import { PreviewModal } from "@/components/PreviewModal";
 import { ToastAlert, type ToastMessage } from "@/components/ToastAlert";
 import { UploadDropzone } from "@/components/UploadDropzone";
-import { DEFAULT_PYROGRAM_THRESHOLD_BYTES, formatFileSize } from "@/lib/file-utils";
+import { formatFileSize } from "@/lib/file-utils";
 import type { ApiErrorResponse, FileCategory, FileItem } from "@/types/file";
 
 export default function DashboardPage() {
   const [files, setFiles] = useState<FileItem[]>([]);
-  const [pyrogramEnabled, setPyrogramEnabled] = useState(false);
-  const [pyrogramThresholdBytes, setPyrogramThresholdBytes] = useState(
-    DEFAULT_PYROGRAM_THRESHOLD_BYTES
-  );
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -73,8 +69,6 @@ export default function DashboardPage() {
       });
       const data = (await res.json()) as {
         files?: FileItem[];
-        pyrogramEnabled?: boolean;
-        pyrogramThresholdBytes?: number;
       } & Partial<ApiErrorResponse>;
 
       if (!res.ok) {
@@ -82,10 +76,6 @@ export default function DashboardPage() {
       }
 
       setFiles(data.files ?? []);
-      setPyrogramEnabled(Boolean(data.pyrogramEnabled));
-      if (typeof data.pyrogramThresholdBytes === "number") {
-        setPyrogramThresholdBytes(data.pyrogramThresholdBytes);
-      }
     } catch (err) {
       pushToast(
         "error",
@@ -104,12 +94,10 @@ export default function DashboardPage() {
   const handleUploaded = useCallback(
     (newFile: FileItem) => {
       setFiles((prev) => [newFile, ...prev]);
-      const engineLabel =
-        newFile.storage_engine === "pyrogram" ? "Pyrogram MTProto" : "Bot API";
       pushToast(
         "success",
         `Uploaded "${newFile.file_name}"`,
-        `Saved via ${engineLabel} (msg #${newFile.message_id}) and indexed in MongoDB.`
+        `Saved via Pyrogram MTProto (msg #${newFile.message_id}) and indexed in MongoDB.`
       );
     },
     [pushToast]
@@ -184,7 +172,7 @@ export default function DashboardPage() {
       <header className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400 ring-1 ring-violet-500/30">
               <Send className="h-4 w-4" />
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-white">
@@ -192,22 +180,14 @@ export default function DashboardPage() {
             </h1>
           </div>
           <p className="mt-1.5 text-xs text-slate-400">
-            Telegram Private Channel object store + MongoDB metadata index
+            Telegram Private Channel (Pyrogram MTProto) + MongoDB metadata index
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs ${
-              pyrogramEnabled
-                ? "border-violet-500/30 bg-violet-500/10 text-violet-200"
-                : "border-slate-800 bg-slate-950/70 text-slate-300"
-            }`}
-          >
+          <div className="flex items-center gap-1.5 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-200">
             <Cpu className="h-3.5 w-3.5" />
-            <span>
-              {pyrogramEnabled ? "Bot API + Pyrogram (2 GB)" : "Bot API (50 MB)"}
-            </span>
+            <span>Pyrogram MTProto (2 GB)</span>
           </div>
           <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
             <Database className="h-3.5 w-3.5 text-emerald-400" />
@@ -232,8 +212,6 @@ export default function DashboardPage() {
       </header>
 
       <UploadDropzone
-        pyrogramEnabled={pyrogramEnabled}
-        pyrogramThresholdBytes={pyrogramThresholdBytes}
         onUploaded={handleUploaded}
         onError={(title, desc, meta) => pushToast("error", title, desc, meta)}
       />

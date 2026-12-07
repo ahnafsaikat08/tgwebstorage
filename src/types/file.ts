@@ -1,4 +1,4 @@
-export type StorageEngine = "bot_api" | "pyrogram";
+export type StorageEngine = "pyrogram";
 
 export type FileCategoryValue =
   | "image"
@@ -12,7 +12,7 @@ export type FileCategory = "all" | FileCategoryValue;
 export interface FileItem {
   id: string;
   storage_engine: StorageEngine;
-  chat_id?: string;
+  chat_id: string;
   file_id?: string;
   message_id: number;
   file_name: string;

@@ -11,23 +11,19 @@ import {
 import {
   formatFileSize,
   MAX_PYROGRAM_UPLOAD_BYTES,
-  MAX_TELEGRAM_UPLOAD_BYTES,
 } from "@/lib/file-utils";
-import type { ApiErrorResponse, FileItem, StorageEngine } from "@/types/file";
+import type { ApiErrorResponse, FileItem } from "@/types/file";
 
 interface UploadTask {
   id: string;
   fileName: string;
   fileSize: number;
-  engine: StorageEngine;
   progress: number;
   status: "uploading" | "processing" | "done" | "error";
   error?: string;
 }
 
 interface UploadDropzoneProps {
-  pyrogramEnabled: boolean;
-  pyrogramThresholdBytes: number;
   onUploaded: (file: FileItem) => void;
   onError: (
     title: string,
@@ -36,83 +32,15 @@ interface UploadDropzoneProps {
   ) => void;
 }
 
-export function UploadDropzone({
-  pyrogramEnabled,
-  pyrogramThresholdBytes,
-  onUploaded,
-  onError,
-}: UploadDropzoneProps) {
+export function UploadDropzone({ onUploaded, onError }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [tasks, setTasks] = useState<UploadTask[]>([]);
-
-  const maxAllowedBytes = pyrogramEnabled
-    ? MAX_PYROGRAM_UPLOAD_BYTES
-    : MAX_TELEGRAM_UPLOAD_BYTES;
 
   const updateTask = (id: string, patch: Partial<UploadTask>) => {
     setTasks((prev) =>
       prev.map((task) => (task.id === id ? { ...task, ...patch } : task))
     );
-  };
-
-  const uploadViaNextBotApi = (taskId: string, file: File) => {
-    const formData = new FormData();
-    formData.append("file", file, file.name);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/files");
-    xhr.setRequestHeader("x-file-size", String(file.size));
-
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable) return;
-      const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-      updateTask(taskId, {
-        progress: pct,
-        status: pct === 100 ? "processing" : "uploading",
-      });
-    };
-
-    xhr.onload = () => {
-      let parsed: { file?: FileItem } & Partial<ApiErrorResponse> = {};
-      try {
-        parsed = JSON.parse(xhr.responseText);
-      } catch {
-        // Non-JSON response fallback
-      }
-
-      if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
-        updateTask(taskId, { progress: 100, status: "done" });
-        onUploaded(parsed.file);
-        return;
-      }
-
-      const rawSnippet = (xhr.responseText || "")
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 160);
-      const errorMsg =
-        parsed.error ||
-        (rawSnippet
-          ? `Upload failed (${xhr.status}): ${rawSnippet}`
-          : `Upload failed with status ${xhr.status}.`);
-      updateTask(taskId, { status: "error", error: errorMsg });
-      onError(`Failed to upload "${file.name}"`, errorMsg, {
-        code: parsed.code,
-        retryAfter: parsed.retryAfter,
-      });
-    };
-
-    xhr.onerror = () => {
-      const errorMsg = "Network error while uploading file.";
-      updateTask(taskId, { status: "error", error: errorMsg });
-      onError(`Failed to upload "${file.name}"`, errorMsg, {
-        code: "NETWORK_ERROR",
-      });
-    };
-
-    xhr.send(formData);
   };
 
   const uploadDirectToPyrogram = async (taskId: string, file: File) => {
@@ -243,10 +171,6 @@ export function UploadDropzone({
 
   const uploadSingleFile = (file: File) => {
     const taskId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const engine: StorageEngine =
-      pyrogramEnabled && file.size > pyrogramThresholdBytes
-        ? "pyrogram"
-        : "bot_api";
 
     if (file.size === 0) {
       setTasks((prev) => [
@@ -254,7 +178,6 @@ export function UploadDropzone({
           id: taskId,
           fileName: file.name,
           fileSize: 0,
-          engine,
           progress: 0,
           status: "error",
           error: "Empty (0 B) files are not supported.",
@@ -267,17 +190,13 @@ export function UploadDropzone({
       return;
     }
 
-    if (file.size > maxAllowedBytes) {
-      const limitLabel = pyrogramEnabled
-        ? "2 GB Pyrogram MTProto"
-        : "50 MB Telegram Bot API";
-      const msg = `Exceeds ${limitLabel} upload limit (${formatFileSize(file.size)}).`;
+    if (file.size > MAX_PYROGRAM_UPLOAD_BYTES) {
+      const msg = `Exceeds 2 GB Pyrogram MTProto upload limit (${formatFileSize(file.size)}).`;
       setTasks((prev) => [
         {
           id: taskId,
           fileName: file.name,
           fileSize: file.size,
-          engine,
           progress: 0,
           status: "error",
           error: msg,
@@ -295,18 +214,13 @@ export function UploadDropzone({
         id: taskId,
         fileName: file.name,
         fileSize: file.size,
-        engine,
         progress: 0,
         status: "uploading",
       },
       ...prev,
     ]);
 
-    if (engine === "pyrogram") {
-      void uploadDirectToPyrogram(taskId, file);
-    } else {
-      uploadViaNextBotApi(taskId, file);
-    }
+    void uploadDirectToPyrogram(taskId, file);
   };
 
   const handleFiles = (fileList: FileList | null) => {
@@ -350,8 +264,8 @@ export function UploadDropzone({
         }}
         className={`group flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-9 text-center transition ${
           isDragging
-            ? "border-sky-400 bg-sky-500/10"
-            : "border-slate-700/80 bg-slate-900/50 hover:border-sky-500/60 hover:bg-slate-900/80"
+            ? "border-violet-400 bg-violet-500/10"
+            : "border-slate-700/80 bg-slate-900/50 hover:border-violet-500/60 hover:bg-slate-900/80"
         }`}
       >
         <input
@@ -361,19 +275,17 @@ export function UploadDropzone({
           className="hidden"
           onChange={(e) => handleFiles(e.target.files)}
         />
-        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30 transition group-hover:scale-105">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400 ring-1 ring-violet-500/30 transition group-hover:scale-105">
           <CloudUpload className="h-6 w-6" />
         </div>
         <p className="text-sm font-medium text-slate-200">
           Drop files here or{" "}
-          <span className="text-sky-400 underline decoration-sky-400/40 underline-offset-4">
+          <span className="text-violet-400 underline decoration-violet-400/40 underline-offset-4">
             browse from device
           </span>
         </p>
         <p className="mt-1.5 text-xs text-slate-400">
-          {pyrogramEnabled
-            ? `Multiple files supported • Direct Pyrogram MTProto up to 2 GB (>${formatFileSize(pyrogramThresholdBytes)}) & Bot API (≤${formatFileSize(pyrogramThresholdBytes)})`
-            : "Multiple files supported • Max 50 MB upload (20 MB direct stream via Telegram Bot API)"}
+          Multiple files supported • Direct Pyrogram MTProto upload up to 2 GB
         </p>
       </div>
 
@@ -406,22 +318,14 @@ export function UploadDropzone({
                       <p className="truncate text-sm font-medium text-slate-200">
                         {task.fileName}
                       </p>
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                          task.engine === "pyrogram"
-                            ? "bg-violet-500/15 text-violet-300 ring-1 ring-violet-500/30"
-                            : "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30"
-                        }`}
-                      >
-                        {task.engine === "pyrogram" ? "Pyrogram" : "Bot API"}
+                      <span className="shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-violet-500/30">
+                        Pyrogram
                       </span>
                     </div>
                     <p className="text-xs text-slate-400">
                       {formatFileSize(task.fileSize)}
                       {task.status === "processing" &&
-                        (task.engine === "pyrogram"
-                          ? " • Uploading to Telegram via Pyrogram MTProto..."
-                          : " • Forwarding to Telegram channel...")}
+                        " • Uploading to Telegram via Pyrogram MTProto..."}
                       {task.status === "error" && task.error && (
                         <span className="text-rose-400"> • {task.error}</span>
                       )}
@@ -433,7 +337,7 @@ export function UploadDropzone({
                     ) : task.status === "error" ? (
                       <AlertCircle className="h-4 w-4 text-rose-400" />
                     ) : (
-                      <div className="flex items-center gap-1.5 text-xs text-sky-400">
+                      <div className="flex items-center gap-1.5 text-xs text-violet-400">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         <span>{task.progress}%</span>
                       </div>
@@ -443,9 +347,7 @@ export function UploadDropzone({
                 {(task.status === "uploading" || task.status === "processing") && (
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                     <div
-                      className={`h-full rounded-full transition-all duration-200 ${
-                        task.engine === "pyrogram" ? "bg-violet-500" : "bg-sky-500"
-                      }`}
+                      className="h-full rounded-full bg-violet-500 transition-all duration-200"
                       style={{ width: `${task.progress}%` }}
                     />
                   </div>

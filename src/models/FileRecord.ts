@@ -4,14 +4,13 @@ const fileRecordSchema = new Schema(
   {
     storage_engine: {
       type: String,
-      enum: ["bot_api", "pyrogram"],
-      default: "bot_api",
+      enum: ["pyrogram"],
+      default: "pyrogram",
       required: true,
-      index: true,
     },
     chat_id: {
       type: String,
-      required: false,
+      required: true,
       trim: true,
     },
     file_id: {

@@ -1,9 +1,7 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerEnv } from "@/lib/env";
 import { connectToDatabase } from "@/lib/mongodb";
-import { deletePyrogramMessage } from "@/lib/pyrogram";
-import { deleteChannelMessage, TelegramApiError } from "@/lib/telegram";
+import { deletePyrogramMessage, PyrogramApiError } from "@/lib/pyrogram";
 import { FileRecord } from "@/models/FileRecord";
 
 export const runtime = "nodejs";
@@ -33,16 +31,15 @@ export async function DELETE(
       );
     }
 
-    const tgResult =
-      record.storage_engine === "pyrogram"
-        ? await deletePyrogramMessage(
-            record.chat_id ||
-              process.env.CHANNEL_ID ||
-              getServerEnv().TELEGRAM_CHANNEL_ID,
-            record.message_id
-          )
-        : await deleteChannelMessage(record.message_id);
+    const chatId = record.chat_id || process.env.CHANNEL_ID || "";
+    if (!chatId) {
+      return NextResponse.json(
+        { error: "Missing chat_id on file record.", code: "MISSING_CHAT_ID" },
+        { status: 400 }
+      );
+    }
 
+    const tgResult = await deletePyrogramMessage(chatId, record.message_id);
     await FileRecord.findByIdAndDelete(id);
 
     return NextResponse.json({
@@ -52,7 +49,8 @@ export async function DELETE(
       alreadyMissingInTelegram: tgResult.alreadyMissing,
     });
   } catch (err) {
-    if (err instanceof TelegramApiError) {
+    console.error("[DELETE /api/files/[id]] Error:", err);
+    if (err instanceof PyrogramApiError) {
       return NextResponse.json(
         {
           error: err.message,

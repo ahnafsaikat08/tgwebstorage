@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, ExternalLink, FileWarning, Loader2, X } from "lucide-react";
-import { formatFileSize, MAX_TELEGRAM_DOWNLOAD_BYTES } from "@/lib/file-utils";
+import { Download, ExternalLink, Loader2, X } from "lucide-react";
+import { formatFileSize } from "@/lib/file-utils";
 import type { FileItem } from "@/types/file";
 
 const MAX_INLINE_PREVIEW_BYTES = 50 * 1024 * 1024; // 50 MB safe inline browser preview cap
@@ -48,14 +48,6 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
       return;
     }
 
-    if (
-      file.storage_engine === "bot_api" &&
-      file.file_size > MAX_TELEGRAM_DOWNLOAD_BYTES
-    ) {
-      setTextError("File exceeds Telegram Bot API 20 MB download limit.");
-      return;
-    }
-
     if (file.file_size > MAX_TEXT_PREVIEW_BYTES) {
       setTextError("Text file is too large for inline preview (> 2 MB).");
       return;
@@ -92,10 +84,6 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
   const streamUrl = `/api/files/${file.id}/download`;
   const downloadUrl = `${streamUrl}?download=1`;
   const mime = file.mime_type.toLowerCase();
-
-  const blockedByBotApiLimit =
-    file.storage_engine === "bot_api" &&
-    file.file_size > MAX_TELEGRAM_DOWNLOAD_BYTES;
   const tooLargeForInlinePreview = file.file_size > MAX_INLINE_PREVIEW_BYTES;
 
   const isImage = mime.startsWith("image/");
@@ -120,27 +108,24 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
               {file.file_name}
             </h3>
             <p className="text-xs text-slate-400">
-              {file.mime_type} • {formatFileSize(file.file_size)} •{" "}
-              {file.storage_engine === "pyrogram" ? "Pyrogram" : "Bot API"} • msg
-              #{file.message_id}
+              {file.mime_type} • {formatFileSize(file.file_size)} • Pyrogram •
+              msg #{file.message_id}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {!blockedByBotApiLimit && (
-              <a
-                href={streamUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Stream
-              </a>
-            )}
+            <a
+              href={streamUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Stream
+            </a>
             <a
               href={downloadUrl}
               download={file.file_name}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400"
             >
               <Download className="h-3.5 w-3.5" />
               Download
@@ -157,19 +142,7 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
         </div>
 
         <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-950/80 p-4">
-          {blockedByBotApiLimit ? (
-            <div className="max-w-md py-12 text-center">
-              <FileWarning className="mx-auto mb-3 h-10 w-10 text-amber-400" />
-              <p className="text-sm font-medium text-slate-200">
-                Preview unavailable for Bot API files over 20 MB
-              </p>
-              <p className="mt-1.5 text-xs text-slate-400">
-                Telegram Bot API limits direct <code>getFile</code> streaming to
-                20 MB. This file ({formatFileSize(file.file_size)}) is stored in
-                your Telegram channel (msg #{file.message_id}).
-              </p>
-            </div>
-          ) : tooLargeForInlinePreview ? (
+          {tooLargeForInlinePreview ? (
             <div className="max-w-md py-12 text-center">
               <p className="text-sm font-medium text-slate-200">
                 Large file ({formatFileSize(file.file_size)})
@@ -192,7 +165,7 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
                 <a
                   href={downloadUrl}
                   download={file.file_name}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-400"
                 >
                   <Download className="h-4 w-4" />
                   Download File
@@ -224,7 +197,7 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
           ) : isText ? (
             textLoading ? (
               <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
-                <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                <Loader2 className="h-4 w-4 animate-spin text-violet-400" />
                 Loading text preview...
               </div>
             ) : textError ? (
@@ -244,7 +217,7 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
               <a
                 href={downloadUrl}
                 download={file.file_name}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-violet-500 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-400"
               >
                 <Download className="h-4 w-4" />
                 Download {file.file_name}

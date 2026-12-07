@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isPyrogramConfigured } from "@/lib/env";
+import { getServerEnv } from "@/lib/env";
 import { MAX_PYROGRAM_UPLOAD_BYTES } from "@/lib/file-utils";
 import { createPyrogramUploadToken } from "@/lib/pyrogram-token";
 
@@ -8,15 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    if (!isPyrogramConfigured()) {
-      return NextResponse.json(
-        {
-          error: "Pyrogram worker is not configured on the server.",
-          code: "PYROGRAM_NOT_CONFIGURED",
-        },
-        { status: 503 }
-      );
-    }
+    getServerEnv();
 
     const body = (await request.json().catch(() => ({}))) as {
       fileName?: string;

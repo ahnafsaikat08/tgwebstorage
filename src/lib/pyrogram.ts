@@ -1,8 +1,25 @@
-import { getPyrogramEnv } from "./env";
-import { TelegramApiError } from "./telegram";
+import { getServerEnv } from "./env";
 
 const WORKER_API_TIMEOUT_MS = 30_000;
-const WORKER_TRANSFER_TIMEOUT_MS = 30 * 60 * 1000; // 30 min for up to 2 GB MTProto transfers
+
+export class PyrogramApiError extends Error {
+  status: number;
+  code: string;
+  retryAfter?: number;
+
+  constructor(
+    message: string,
+    status = 502,
+    code = "PYROGRAM_WORKER_ERROR",
+    retryAfter?: number
+  ) {
+    super(message);
+    this.name = "PyrogramApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
 
 interface WorkerErrorPayload {
   error?: string;
@@ -14,7 +31,7 @@ interface WorkerErrorPayload {
 async function parseWorkerError(
   res: Response,
   fallbackMessage: string
-): Promise<TelegramApiError> {
+): Promise<PyrogramApiError> {
   let payload: WorkerErrorPayload = {};
   try {
     payload = (await res.json()) as WorkerErrorPayload;
@@ -33,117 +50,30 @@ async function parseWorkerError(
           ? "TELEGRAM_FILE_TOO_LARGE"
           : "PYROGRAM_WORKER_ERROR");
 
-  return new TelegramApiError(message, res.status, code, payload.retryAfter);
+  return new PyrogramApiError(message, res.status, code, payload.retryAfter);
 }
 
 function handleWorkerFetchError(err: unknown, action: string): never {
-  if (err instanceof TelegramApiError) {
+  if (err instanceof PyrogramApiError) {
     throw err;
   }
   if (
     err instanceof Error &&
     (err.name === "TimeoutError" || err.name === "AbortError")
   ) {
-    throw new TelegramApiError(
+    throw new PyrogramApiError(
       `Pyrogram ${action} timed out.`,
       504,
       "PYROGRAM_TIMEOUT"
     );
   }
-  throw new TelegramApiError(
+  throw new PyrogramApiError(
     err instanceof Error
       ? `Pyrogram worker ${action} failed: ${err.message}`
       : `Pyrogram worker ${action} failed.`,
     502,
     "PYROGRAM_UNREACHABLE"
   );
-}
-
-export interface PyrogramUploadResult {
-  chat_id: string;
-  message_id: number;
-  file_id?: string | null;
-  file_name: string;
-  mime_type: string;
-  file_size: number;
-}
-
-export async function forwardUploadToPyrogram(
-  body: ReadableStream<Uint8Array>,
-  contentType: string,
-  contentLength?: string | null
-): Promise<PyrogramUploadResult> {
-  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getPyrogramEnv();
-
-  const headers: Record<string, string> = {
-    "x-api-key": PYROGRAM_INTERNAL_API_KEY,
-    "content-type": contentType,
-  };
-  if (contentLength) {
-    headers["content-length"] = contentLength;
-  }
-
-  try {
-    const init: RequestInit & { duplex: "half" } = {
-      method: "POST",
-      headers,
-      body,
-      duplex: "half",
-      signal: AbortSignal.timeout(WORKER_TRANSFER_TIMEOUT_MS),
-    };
-
-    const res = await fetch(`${PYROGRAM_WORKER_URL}/upload`, init);
-    if (!res.ok) {
-      throw await parseWorkerError(
-        res,
-        `Pyrogram upload failed (HTTP ${res.status}).`
-      );
-    }
-
-    return (await res.json()) as PyrogramUploadResult;
-  } catch (err) {
-    handleWorkerFetchError(err, "upload");
-  }
-}
-
-export async function getPyrogramFileStream(
-  chatId: string,
-  messageId: number
-): Promise<{
-  body: ReadableStream<Uint8Array>;
-  contentLength: string | null;
-  contentType: string | null;
-}> {
-  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getPyrogramEnv();
-
-  try {
-    const res = await fetch(
-      `${PYROGRAM_WORKER_URL}/download/${encodeURIComponent(chatId)}/${messageId}`,
-      {
-        method: "GET",
-        headers: {
-          "x-api-key": PYROGRAM_INTERNAL_API_KEY,
-        },
-        cache: "no-store",
-        signal: AbortSignal.timeout(WORKER_TRANSFER_TIMEOUT_MS),
-      }
-    );
-
-    if (!res.ok || !res.body) {
-      throw await parseWorkerError(
-        res,
-        `Pyrogram stream failed (HTTP ${res.status}).`
-      );
-    }
-
-    return {
-      body: res.body,
-      contentLength: res.headers.get("content-length"),
-      contentType: res.headers.get("content-type"),
-    };
-  } catch (err) {
-    handleWorkerFetchError(err, "download");
-  }
 }
 
 export async function deletePyrogramMessage(
@@ -153,7 +83,7 @@ export async function deletePyrogramMessage(
   deletedInTelegram: boolean;
   alreadyMissing: boolean;
 }> {
-  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getPyrogramEnv();
+  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getServerEnv();
 
   try {
     const res = await fetch(

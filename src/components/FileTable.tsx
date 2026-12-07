@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatFileSize } from "@/lib/file-utils";
-import type { FileCategoryValue, FileItem, StorageEngine } from "@/types/file";
+import type { FileCategoryValue, FileItem } from "@/types/file";
 
 interface FileTableProps {
   files: FileItem[];
@@ -39,21 +39,6 @@ function CategoryIcon({ category }: { category: FileCategoryValue }) {
     default:
       return <FileIcon className="h-4 w-4 text-slate-400" />;
   }
-}
-
-function EngineBadge({ engine }: { engine: StorageEngine }) {
-  if (engine === "pyrogram") {
-    return (
-      <span className="inline-flex w-fit items-center rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-300 ring-1 ring-violet-500/30">
-        Pyrogram
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex w-fit items-center rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/20">
-      Bot API
-    </span>
-  );
 }
 
 function formatUploadDate(iso: string): string {
@@ -94,7 +79,7 @@ export function FileTable({
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 py-16 text-slate-400">
-        <Loader2 className="mb-3 h-6 w-6 animate-spin text-sky-400" />
+        <Loader2 className="mb-3 h-6 w-6 animate-spin text-violet-400" />
         <p className="text-sm">Loading files from MongoDB...</p>
       </div>
     );
@@ -143,7 +128,7 @@ export function FileTable({
                         <button
                           type="button"
                           onClick={() => onPreview(file)}
-                          className="block max-w-[230px] truncate text-left font-medium text-slate-100 hover:text-sky-400"
+                          className="block max-w-[230px] truncate text-left font-medium text-slate-100 hover:text-violet-400"
                           title={file.file_name}
                         >
                           {file.file_name}
@@ -168,7 +153,9 @@ export function FileTable({
                   <td className="px-4 py-3.5 whitespace-nowrap">
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center gap-1.5">
-                        <EngineBadge engine={file.storage_engine} />
+                        <span className="inline-flex w-fit items-center rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-300 ring-1 ring-violet-500/30">
+                          Pyrogram
+                        </span>
                         <span className="inline-flex items-center rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
                           msg #{file.message_id}
                         </span>
@@ -193,7 +180,7 @@ export function FileTable({
                       <button
                         type="button"
                         onClick={() => onPreview(file)}
-                        className="rounded-lg p-2 text-slate-300 transition hover:bg-slate-800 hover:text-sky-400"
+                        className="rounded-lg p-2 text-slate-300 transition hover:bg-slate-800 hover:text-violet-400"
                         title="Preview"
                         aria-label={`Preview ${file.file_name}`}
                       >

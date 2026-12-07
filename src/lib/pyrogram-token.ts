@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getPyrogramEnv } from "./env";
+import { getServerEnv } from "./env";
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input)
@@ -22,7 +22,7 @@ export function createPyrogramUploadToken(ttlSeconds = 1800): {
   uploadUrl: string;
   token: string;
 } {
-  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getPyrogramEnv();
+  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getServerEnv();
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const token = signPayload(
     { action: "upload", exp },
@@ -42,7 +42,7 @@ export function createPyrogramDownloadUrl(params: {
   download: boolean;
   ttlSeconds?: number;
 }): string {
-  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getPyrogramEnv();
+  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getServerEnv();
   const exp = Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 300);
   const token = signPayload(
     {

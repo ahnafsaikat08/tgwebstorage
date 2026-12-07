@@ -1,9 +1,6 @@
 import type { FileCategoryValue } from "@/types/file";
 
-export const MAX_TELEGRAM_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB Bot API upload limit
-export const MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024; // 20 MB Bot API getFile limit
 export const MAX_PYROGRAM_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB Pyrogram MTProto limit
-export const DEFAULT_PYROGRAM_THRESHOLD_BYTES = 4 * 1024 * 1024; // 4 MB (stays under Vercel 4.5 MB limit)
 
 const ARCHIVE_EXTENSIONS = new Set([
   "zip",
