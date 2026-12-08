@@ -6,6 +6,15 @@
 
 ⚡ Next.js never buffers file bytes — the browser uploads directly to `pyrogram-worker` using short-lived HMAC-SHA256 tokens, and downloads redirect (`307`) to signed worker stream URLs.
 
+## ✨ Features
+
+- 📤 **Direct Multi-File Upload (up to 2 GB):** Drag-and-drop or file picker with per-file progress bars, single/all upload cancellation with confirmation.
+- 🔗 **Upload from Direct URL:** Paste any `http://` or `https://` file link (with optional custom filename) — `pyrogram-worker` streams the remote file directly into Telegram (with SSRF protection & 2 GB cap).
+- 🔍 **Search & Category Filters:** Filter files by filename or category (`image`, `video`, `document`, `archive`, `other`).
+- 👁️ **Preview, Download & Copy Link:** Inline preview modal, clean `/api/files/[id]/download` URLs, and one-click link copying.
+- 🗑️ **Synchronized Deletion:** Confirmation dialog removes messages from both Telegram and MongoDB.
+- 🔐 **Single-User Auth:** Environment-configured login (`AUTH_USERNAME` / `AUTH_PASSWORD`) with HMAC-signed `HttpOnly` session cookies and logout confirmation.
+
 ## 📁 Folder Structure
 
 ```text
