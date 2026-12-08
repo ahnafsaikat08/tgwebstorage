@@ -1,13 +1,20 @@
 # TG Cloud Storage (Pyrogram MTProto + MongoDB)
 
-A full-stack cloud file storage web application using a **Telegram Private Channel** via **Python Pyrogram (MTProto)** for up to **2 GB** file storage and **MongoDB** (via Mongoose) for metadata indexing.
+Monorepo with two services:
+- **`web/`** — Next.js App Router frontend + MongoDB metadata API + HMAC token signer.
+- **`pyrogram-worker/`** — Python FastAPI + Pyrogram MTProto backend (up to 2 GB upload & streaming download).
 
-Next.js never buffers file bytes on upload or download — the browser uploads directly to `pyrogram-worker` using short-lived HMAC-SHA256 signed tokens, and downloads redirect (`307`) to signed worker stream URLs.
+Next.js never buffers file bytes — the browser uploads directly to `pyrogram-worker` using short-lived HMAC-SHA256 tokens, and downloads redirect (`307`) to signed worker stream URLs.
 
-## Architecture
+## Folder Structure
 
-- **Next.js App Router (`src/`):** UI dashboard, MongoDB metadata CRUD (`/api/files`, `/api/files/presign`, `/api/files/complete`, `/api/files/[id]`, `/api/files/[id]/download`), and HMAC token signing.
-- **Python Pyrogram Worker (`pyrogram-worker/`):** FastAPI + Pyrogram MTProto service handling uploads (up to 2 GB), streaming downloads (`client.stream_media`), and message deletions.
+```text
+D:\tgwebstorage\
+├── .gitignore
+├── README.md
+├── web/                  # Next.js App Router + TypeScript + Mongoose
+└── pyrogram-worker/      # Python FastAPI + Pyrogram MTProto worker
+```
 
 ## Setup
 
@@ -28,25 +35,34 @@ Next.js never buffers file bytes on upload or download — the browser uploads d
    uvicorn main:app --host 0.0.0.0 --port 8001
    ```
 
-### 2. Next.js App
+### 2. Next.js Web App (`web/`)
 ```bash
+cd web
 cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-Set in `.env.local`:
+Set in `web/.env.local`:
 ```env
 MONGODB_URI=mongodb://127.0.0.1:27017/tgwebstorage
 PYROGRAM_WORKER_URL=http://127.0.0.1:8001
 PYROGRAM_INTERNAL_API_KEY=change_me_to_a_strong_random_secret
 ```
 
-## Deploying Next.js on Render (512 MB Free Tier)
+## Deploying on Render
+
+### Service 1: `pyrogram-worker` (Python Web Service)
+- **Root Directory:** `pyrogram-worker`
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
+
+### Service 2: `web` (Next.js Web Service, 512 MB Free Tier)
+- **Root Directory:** `web`
 - **Build Command:** `npm install && npm run build`
 - **Start Command:** `npm run start`
 - **Environment Variables:**
-  - `NODE_OPTIONS=--max-old-space-size=384` *(prevents Node/Next.js from exceeding Render's 512 MB RAM limit during build & runtime)*
+  - `NODE_OPTIONS=--max-old-space-size=384` *(keeps Next.js under Render's 512 MB RAM limit)*
   - `MONGODB_URI`
-  - `PYROGRAM_WORKER_URL` *(your Render Python worker URL, e.g. `https://your-worker.onrender.com`)*
-  - `PYROGRAM_INTERNAL_API_KEY` *(must match `INTERNAL_API_KEY` on the worker)*
+  - `PYROGRAM_WORKER_URL` *(e.g. `https://your-worker.onrender.com`)*
+  - `PYROGRAM_INTERNAL_API_KEY` *(must match `INTERNAL_API_KEY` on `pyrogram-worker`)*

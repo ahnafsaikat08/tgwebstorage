@@ -6,6 +6,10 @@ out/
 .env*.local
 *.tsbuildinfo
 next-env.d.ts
-.venv/
+
 __pycache__/
 *.pyc
+.venv/
+venv/
+*.session
+*.session-journal
