@@ -57,7 +57,9 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
     setTextLoading(true);
     setTextError(null);
 
-    fetch(`/api/files/${file.id}/download`, { signal: controller.signal })
+    fetch(`/api/files/${file.id}/download?inline=1`, {
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -81,8 +83,8 @@ export function PreviewModal({ file, onClose }: PreviewModalProps) {
 
   if (!file) return null;
 
-  const streamUrl = `/api/files/${file.id}/download`;
-  const downloadUrl = `${streamUrl}?download=1`;
+  const streamUrl = `/api/files/${file.id}/download?inline=1`;
+  const downloadUrl = `/api/files/${file.id}/download`;
   const mime = file.mime_type.toLowerCase();
   const tooLargeForInlinePreview = file.file_size > MAX_INLINE_PREVIEW_BYTES;
 

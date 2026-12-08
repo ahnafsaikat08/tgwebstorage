@@ -39,15 +39,16 @@ export async function GET(
       );
     }
 
-    const isDownload =
-      new URL(request.url).searchParams.get("download") === "1";
+    const searchParams = new URL(request.url).searchParams;
+    const isInline =
+      searchParams.get("inline") === "1" || searchParams.get("preview") === "1";
 
     const signedUrl = createPyrogramDownloadUrl({
       chatId,
       messageId: record.message_id,
       fileName: record.file_name,
       mimeType: record.mime_type || "application/octet-stream",
-      download: isDownload,
+      download: !isInline,
       ttlSeconds: 300,
     });
 

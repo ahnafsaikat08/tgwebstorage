@@ -154,7 +154,7 @@ export default function DashboardPage() {
 
   const handleCopyLink = useCallback(
     async (file: FileItem) => {
-      const url = `${window.location.origin}/api/files/${file.id}/download?download=1`;
+      const url = `${window.location.origin}/api/files/${file.id}/download`;
       try {
         await navigator.clipboard.writeText(url);
         pushToast("info", "Download link copied", file.file_name);

@@ -115,7 +115,7 @@ export function FileTable({
             {files.map((file) => {
               const isDeleting = deletingId === file.id;
               const isCopied = copiedId === file.id;
-              const downloadUrl = `/api/files/${file.id}/download?download=1`;
+              const downloadUrl = `/api/files/${file.id}/download`;
 
               return (
                 <tr key={file.id} className="transition hover:bg-slate-800/35">
