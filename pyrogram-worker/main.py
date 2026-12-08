@@ -4,16 +4,19 @@ import hmac
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
 from pyrogram import Client
 from pyrogram.errors import (
     AuthKeyUnregistered,
@@ -281,6 +284,35 @@ def build_content_disposition(file_name: str, is_download: bool) -> str:
     return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 
+class UploadUrlRequest(BaseModel):
+    url: str
+    file_name: Optional[str] = None
+
+
+def _extract_filename_from_response(
+    url: str, headers: httpx.Headers, override_name: Optional[str]
+) -> str:
+    if override_name and override_name.strip():
+        return os.path.basename(override_name.strip()) or "remote_file"
+
+    cd = headers.get("content-disposition", "")
+    if cd:
+        match_utf8 = re.search(r"filename\*\s*=\s*UTF-8''([^;]+)", cd, re.IGNORECASE)
+        if match_utf8:
+            decoded = unquote(match_utf8.group(1)).strip().strip('"')
+            if decoded:
+                return os.path.basename(decoded)
+        match_plain = re.search(r'filename\s*=\s*"?([^";]+)"?', cd, re.IGNORECASE)
+        if match_plain:
+            cleaned = match_plain.group(1).strip()
+            if cleaned:
+                return os.path.basename(cleaned)
+
+    parsed_path = unquote(urlparse(url).path or "")
+    base = os.path.basename(parsed_path.rstrip("/"))
+    return base or "remote_file"
+
+
 @app.get("/")
 async def root():
     connected = tg_client is not None and bool(tg_client.is_connected)
@@ -359,6 +391,110 @@ async def upload_file(file: UploadFile = File(...)):
         return map_pyrogram_error(exc)
     finally:
         await file.close()
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+@app.post("/upload-url", dependencies=[Depends(verify_api_key)])
+async def upload_from_url(body: UploadUrlRequest):
+    client = get_client()
+    raw_url = body.url.strip()
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Invalid HTTP/HTTPS URL.")
+
+    temp_path: Optional[str] = None
+    total_size = 0
+    file_name = "remote_file"
+
+    try:
+        timeout = httpx.Timeout(connect=20.0, read=120.0, write=120.0, pool=20.0)
+        async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as http:
+            async with http.stream("GET", raw_url) as resp:
+                if resp.status_code >= 400:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Remote URL returned HTTP {resp.status_code}.",
+                    )
+
+                content_length_raw = resp.headers.get("content-length")
+                if content_length_raw and content_length_raw.isdigit():
+                    if int(content_length_raw) > MAX_PYROGRAM_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Remote file exceeds the 2 GB Pyrogram MTProto upload limit.",
+                        )
+
+                file_name = _extract_filename_from_response(
+                    str(resp.url), resp.headers, body.file_name
+                )
+                mime_type = (
+                    resp.headers.get("content-type", "application/octet-stream")
+                    .split(";")[0]
+                    .strip()
+                    or "application/octet-stream"
+                )
+
+                suffix = os.path.splitext(file_name)[1]
+                fd, temp_path = tempfile.mkstemp(prefix="tg_url_", suffix=suffix)
+                with os.fdopen(fd, "wb") as tmp:
+                    async for chunk in resp.aiter_bytes(CHUNK_READ_SIZE):
+                        if not chunk:
+                            continue
+                        total_size += len(chunk)
+                        if total_size > MAX_PYROGRAM_UPLOAD_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f'File "{file_name}" exceeds the 2 GB Pyrogram MTProto upload limit.',
+                            )
+                        tmp.write(chunk)
+
+        if total_size == 0:
+            raise HTTPException(
+                status_code=400, detail="Remote URL returned an empty (0 byte) file."
+            )
+
+        sent: Message = await client.send_document(
+            chat_id=CHANNEL_ID,
+            document=temp_path,
+            file_name=file_name,
+            force_document=True,
+        )
+
+        file_id, detected_mime, detected_size, _ = extract_media_meta(sent)
+        logger.info(
+            "Uploaded from URL %s (%s bytes) -> msg #%s",
+            file_name,
+            detected_size or total_size,
+            sent.id,
+        )
+
+        return {
+            "chat_id": str(CHANNEL_ID),
+            "message_id": sent.id,
+            "file_id": file_id,
+            "file_name": file_name,
+            "mime_type": mime_type
+            if mime_type != "application/octet-stream"
+            else (detected_mime or mime_type),
+            "file_size": detected_size or total_size,
+        }
+    except HTTPException as exc:
+        logger.warning("URL upload HTTPException (%s): %s", exc.status_code, exc.detail)
+        raise
+    except httpx.HTTPError as exc:
+        logger.warning("Remote URL fetch failed for %s: %s", raw_url, exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to fetch remote URL: {exc}",
+        ) from exc
+    except Exception as exc:
+        logger.exception("URL upload failed for %s", raw_url)
+        return map_pyrogram_error(exc)
+    finally:
         if temp_path and os.path.exists(temp_path):
             try:
                 os.remove(temp_path)

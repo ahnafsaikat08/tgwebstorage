@@ -1,6 +1,16 @@
 import { getServerEnv } from "./env";
 
 const WORKER_API_TIMEOUT_MS = 30_000;
+const WORKER_URL_UPLOAD_TIMEOUT_MS = 30 * 60 * 1000; // 30 min for large remote URLs
+
+export interface PyrogramUploadResult {
+  chat_id: string;
+  message_id: number;
+  file_id?: string | null;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+}
 
 export class PyrogramApiError extends Error {
   status: number;
@@ -74,6 +84,39 @@ function handleWorkerFetchError(err: unknown, action: string): never {
     502,
     "PYROGRAM_UNREACHABLE"
   );
+}
+
+export async function uploadUrlViaPyrogram(
+  url: string,
+  fileName?: string
+): Promise<PyrogramUploadResult> {
+  const { PYROGRAM_WORKER_URL, PYROGRAM_INTERNAL_API_KEY } = getServerEnv();
+
+  try {
+    const res = await fetch(`${PYROGRAM_WORKER_URL}/upload-url`, {
+      method: "POST",
+      headers: {
+        "x-api-key": PYROGRAM_INTERNAL_API_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        url,
+        ...(fileName ? { file_name: fileName } : {}),
+      }),
+      signal: AbortSignal.timeout(WORKER_URL_UPLOAD_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      throw await parseWorkerError(
+        res,
+        `Pyrogram URL upload failed (HTTP ${res.status}).`
+      );
+    }
+
+    return (await res.json()) as PyrogramUploadResult;
+  } catch (err) {
+    handleWorkerFetchError(err, "URL upload");
+  }
 }
 
 export async function deletePyrogramMessage(
