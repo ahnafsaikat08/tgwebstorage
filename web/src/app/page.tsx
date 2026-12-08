@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cpu, Database, HardDrive, RefreshCw, Send } from "lucide-react";
+import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { FileFilters } from "@/components/FileFilters";
 import { FileTable } from "@/components/FileTable";
 import { PreviewModal } from "@/components/PreviewModal";
@@ -17,6 +18,7 @@ export default function DashboardPage() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<FileCategory>("all");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [fileToDelete, setFileToDelete] = useState<FileItem | null>(null);
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -103,7 +105,7 @@ export default function DashboardPage() {
     [pushToast]
   );
 
-  const handleDelete = useCallback(
+  const handleConfirmDelete = useCallback(
     async (file: FileItem) => {
       setDeletingId(file.id);
       try {
@@ -128,6 +130,7 @@ export default function DashboardPage() {
         if (previewFile?.id === file.id) {
           setPreviewFile(null);
         }
+        setFileToDelete(null);
 
         pushToast(
           "success",
@@ -229,10 +232,16 @@ export default function DashboardPage() {
         loading={loading}
         deletingId={deletingId}
         onPreview={setPreviewFile}
-        onDelete={handleDelete}
+        onDelete={setFileToDelete}
         onCopyLink={handleCopyLink}
       />
 
+      <ConfirmDeleteModal
+        file={fileToDelete}
+        deleting={Boolean(fileToDelete && deletingId === fileToDelete.id)}
+        onCancel={() => setFileToDelete(null)}
+        onConfirm={handleConfirmDelete}
+      />
       <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
       <ToastAlert toasts={toasts} onDismiss={dismissToast} />
     </main>
