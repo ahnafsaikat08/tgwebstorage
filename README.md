@@ -48,6 +48,9 @@ Set in `web/.env.local`:
 MONGODB_URI=mongodb://127.0.0.1:27017/tgwebstorage
 PYROGRAM_WORKER_URL=http://127.0.0.1:8001
 PYROGRAM_INTERNAL_API_KEY=change_me_to_a_strong_random_secret
+AUTH_USERNAME=admin
+AUTH_PASSWORD=change_me_strong_password
+AUTH_SECRET=change_me_to_another_random_secret
 ```
 
 ## Deploying on Render
@@ -66,3 +69,6 @@ PYROGRAM_INTERNAL_API_KEY=change_me_to_a_strong_random_secret
   - `MONGODB_URI`
   - `PYROGRAM_WORKER_URL` *(e.g. `https://your-worker.onrender.com`)*
   - `PYROGRAM_INTERNAL_API_KEY` *(must match `INTERNAL_API_KEY` on `pyrogram-worker`)*
+  - `AUTH_USERNAME`
+  - `AUTH_PASSWORD`
+  - `AUTH_SECRET` *(optional; falls back to `PYROGRAM_INTERNAL_API_KEY`)*
